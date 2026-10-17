@@ -2817,6 +2817,636 @@ someone reads that address out loud.
 
 ---
 
+## BUG 48 — `<TextField>` (tw): `prefix` and `suffix` are the only two slots the THEME cannot style
+
+**Severity:** medium. Silent, and it defeats the one thing a theme is
+for: a default that every field in a product inherits. Confirmed by
+reading the source, with the lines quoted below.
+
+**Status:** OPEN, relayed from another session and **not verified
+here**. Verify first that `prefix` and `suffix` are genuinely absent from
+the theme's slot surface rather than present under another name.
+
+**Tracked as** [kensaadi/dashforge#151](https://github.com/kensaadi/dashforge/issues/151), in Project #6, bundled with BUG 50 and BUG 51: three additive gaps on the same package
+that would ship in one minor.
+
+**The work:** bring the two slots into `theme.components.TextField`
+alongside the others. Check the scope before estimating: if the omission
+is in the shared `slotProps` plumbing rather than in `<TextField>`, this
+is one fix at that layer and not one per component. That answer decides
+whether it is an afternoon or a day.
+
+#### Every slot merges the theme's classes. These two do not.
+
+`libs/dashforge/tw/src/components/TextField/TextField.tsx`:
+
+```
+184   cn(v.root(),         themeSlotProps?.root?.className,         slotProps?.root?.className)
+188   cn(v.label(),        themeSlotProps?.label?.className,        slotProps?.label?.className)
+196   cn(v.requiredMark(), themeSlotProps?.requiredMark?.className, slotProps?.requiredMark?.className)
+205   cn(v.inputWrapper(), themeSlotProps?.inputWrapper?.className, slotProps?.inputWrapper?.className)
+238   cn(v.input(),        themeSlotProps?.input?.className,        slotProps?.input?.className)
+261   cn(…,                themeSlotProps?.errorText?.className,    slotProps?.errorText?.className)
+262   cn(…,                themeSlotProps?.helperText?.className,   slotProps?.helperText?.className)
+
+217   cn(v.prefix(), slotProps.prefix.className)     ← no themeSlotProps
+247   cn(v.suffix(), slotProps.suffix.className)     ← no themeSlotProps
+```
+
+Seven slots out of nine read the theme. Two do not, and nothing says so.
+
+#### The type system actively invites the mistake
+
+`textField.types.d.ts` declares the theme augmentation as
+
+```ts
+TextField?: { defaults?: …; slotProps?: TextFieldSlotProps }
+```
+
+and `TextFieldSlotProps` contains `prefix` and `suffix`. So a theme
+author writing
+
+```ts
+TextField: { slotProps: { ...fieldSlots, suffix: { className: 'pr-3' } } }
+```
+
+type-checks, ships, and does nothing at all. There is no warning, no
+console message, and the field looks *almost* right, which is the worst
+of the three.
+
+#### How it was found
+
+In a product theme that overrides `inputWrapper` with `px-0` and moves
+the padding onto the `<input>` itself (so a click near the border lands
+on the input and focuses it, rather than on an inert wrapper). That is
+a legitimate thing to do, and it has a consequence: the suffix's only
+spacing is its own `ml-2`, and its distance from the RIGHT border came
+entirely from the wrapper's `px-3`, which is now gone. Unit labels —
+`CHF`, `%` — ended up flush against the border.
+
+The repair belongs in the theme and cannot go there. It has to be
+repeated at every call site that uses a unit.
+
+#### Fix
+
+Add the theme's classes to both, in the same order as the other seven:
+
+```tsx
+className={cn(v.prefix(), themeSlotProps?.prefix?.className, slotProps.prefix.className)}
+className={cn(v.suffix(), themeSlotProps?.suffix?.className, slotProps.suffix.className)}
+```
+
+Note the `children` gate on line 214 / 245 stays as it is: `children`
+is content, and a theme has no business supplying it. It is only the
+`className` that should inherit.
+
+⚠️ **Worth checking the siblings before closing.** `<Textarea>` and
+`<Select>` take theme `slotProps` through the same mechanism; whether
+they have adornment slots at all, and whether those read the theme, was
+not checked here.
+
+---
+## BUG 49 — `<Skeleton animation="wave">` (tw) does not wave: the gradient pulses on the spot
+
+**Severity:** low, but it is a promise the component does not keep, and
+it is invisible in a screenshot. Confirmed by reading the recipe and
+the Tailwind keyframe it names; not reproduced in a browser.
+
+**Status:** OPEN, relayed and **not verified here**. Cosmetic, and
+the cheapest entry in this batch.
+
+**Tracked as** [kensaadi/dashforge#150](https://github.com/kensaadi/dashforge/issues/150), in Project #6, grouped with the other half of the same hole: `@dashforge/tw` has no
+sanctioned way to ship a keyframe, which is why this entry and BUG 54
+share an issue.
+
+**The work:** the wave keyframe, in `skeleton.variants.ts` or the
+preset's animation set depending on where the animation is declared.
+Reproduce first: a gradient that pulses rather than travels usually means
+the keyframe animates `opacity` instead of `background-position`, which
+is a two-line change, but that has to be seen and not assumed.
+
+#### The recipe animates the overlay with the *pulse* keyframe
+
+The doc comment on the recipe states the behaviour plainly
+(`libs/dashforge/tw/src/components/Skeleton/skeleton.variants.ts:20`):
+
+> `wave` overlays a moving gradient. … The gradient slides
+> horizontally over the surface, mimicking the MUI Skeleton "wave"
+> look.
+
+Nothing slides. Same file, lines 59-75, the `wave` branch of the
+`animation` axis:
+
+```
+'relative overflow-hidden',
+'after:absolute after:inset-0',
+'after:bg-gradient-to-r after:from-transparent after:via-white/40 after:to-transparent',
+'dark:after:via-white/10',
+'after:animate-pulse',          ← the sheen never moves
+'after:motion-reduce:animate-none'
+```
+
+`animate-pulse` animates `opacity` (1 ↔ 0.5). The `::after` is a
+gradient band fixed at `inset: 0`, so what the viewer sees is the whole
+band fading in and out in place. There is no `transform`, no
+`background-position`, nothing that travels. A wave is a sheen that
+crosses the surface; this is a second pulse with a gradient painted on
+it, and next to `animation="pulse"` the two are nearly indistinguishable.
+
+The comment four lines above it admits the mechanism and stops one
+step short of noticing the consequence:
+
+> Tailwind doesn't ship a `wave` keyframe; we use the built-in
+> `animate-pulse` as a fallback if a consumer needs to override.
+
+A consumer cannot override it from the theme either: the overlay lives
+in an `after:` utility inside the recipe, so there is no slot to reach.
+
+#### Fix
+
+The keyframe has to exist. Two lines of CSS in the preset, plus one
+class in place of `after:animate-pulse`:
+
+```css
+@keyframes df-skeleton-wave {
+  from { transform: translateX(-100%); }
+  to   { transform: translateX(100%); }
+}
+```
+
+```
+'after:animate-[df-skeleton-wave_1.6s_ease-in-out_infinite]'
+```
+
+`translateX` on the `::after` is already clipped by the `overflow-hidden`
+on the root, so nothing else changes. `after:motion-reduce:animate-none`
+keeps working as it is.
+
+#### How it was found
+
+In UrbanGo, wanting the wave on a clickable accented item in the left
+column (not a placeholder: the content is there and it has to stay
+readable). `<Skeleton>` itself is the wrong primitive for that — it
+renders a `<span aria-hidden="true">` and is meant to stand in for text
+that has not arrived — so only the effect was wanted. Reading the recipe
+to copy it showed there was no travelling sheen to copy. UrbanGo already
+had a real one (`.ugo-shimmer`: `translateX(-100%) → translateX(100%)`
+over 1.6s, with a `prefers-reduced-motion` opt-out), and used that to
+try the idea out. In the end the item ships with no sheen at all —
+anything that moves by itself in a sidebar that stays open all day keeps
+pulling the eye — but the recipe's broken promise is independent of that
+and still stands.
+
+---
+
+## BUG 50 — `<Table>` (tw) has no way to make a row clickable
+
+**Severity:** medium. It is not a defect in what the component does, it
+is a hole in what it offers, and every consumer fills it the same
+awkward way.
+
+**Status:** OPEN, and **this is a capability gap, not a defect**, in
+the sense BUG 24 established: nothing is broken, the API was never given
+the affordance.
+
+**Tracked as** [kensaadi/dashforge#151](https://github.com/kensaadi/dashforge/issues/151), in Project #6, bundled with BUG 50 and BUG 51: three additive gaps on the same package
+that would ship in one minor.
+
+**The work:** an API addition, therefore a MINOR and not a patch, with
+the release cost that implies across all eleven packages in lockstep.
+Design it before costing it: a row-level `onRowClick` and a whole-row
+link are different components, and a clickable row has to answer for
+keyboard operability and for the nested-interactive problem that BUG 35
+and BUG 23 already cost a major to fix. A row that is clickable and
+contains a button is the same trap.
+
+#### The prop is simply not there
+
+`libs/dashforge/tw/src/components/Table/table.types.d.ts`, `TableProps`
+has thirty props. The ones near this need are:
+
+```
+expandable?: TableExpandableConfig<T>;   // opens a panel UNDER the row
+rowActions?: (row: T) => ReactNode;      // a trailing control per row
+rowSelection?: TableRowSelectionMode;    // checkboxes
+```
+
+There is no `onRowClick`, and no `rowProps` / `getRowProps` escape
+hatch either. The `<tr>` carries only `data-selected`; it has no row id
+on it, so a consumer cannot even delegate a click from an ancestor and
+recover which row was hit — only the positional index, which the
+component's own sorting then invalidates.
+
+#### Why the three near-misses do not cover it
+
+- `expandable` opens an inline panel. That is a different interaction:
+  it reflows the table under the pointer, and it cannot host a dialog
+  or a navigation.
+- `rowActions` puts a control in a trailing cell. It works, but it
+  makes "see this row" a secondary action in the last column rather
+  than the obvious thing you do to a row.
+- `rowSelection` is for selecting, not opening.
+
+#### What consumers end up doing
+
+Putting a `<button>` or a `<Link>` inside one `cellRenderer` — the cell
+that identifies the row — and styling it to look like ordinary cell
+text. That is what UrbanGo does twice: the partner name in the partners
+list, and the route cell in a partner's trips. It works and it is
+accessible, but the click target is one cell wide, which is not what
+either design intended.
+
+#### Fix
+
+```ts
+onRowClick?: (row: T, event: React.MouseEvent<HTMLTableRowElement>) => void
+```
+
+on the `<tr>`, and when it is set also give the row `cursor-pointer`,
+`tabIndex={0}` and an Enter/Space handler so it is reachable from the
+keyboard. A row that is clickable but not focusable would be worse than
+today's cell button, which at least is a real button.
+
+A cheaper half-measure, worth having either way: put the row id on the
+`<tr>` as `data-row-id`. Delegation from an ancestor then becomes
+correct rather than index-based, and it costs one attribute.
+
+---
+
+## BUG 51 — `<Pagination>` (tw) draws its arrows with punctuation, and there is no way to pass an icon
+
+**Severity:** low, cosmetic, but it is visible on every paginated table
+and it cannot be fixed from the outside without CSS that paints over
+the component.
+
+**Status:** OPEN, and like BUG 50 a **capability gap rather than a
+defect**: the arrows render, they are simply punctuation and there is no
+slot to replace them.
+
+**Tracked as** [kensaadi/dashforge#151](https://github.com/kensaadi/dashforge/issues/151), in Project #6, bundled with BUG 50 and BUG 51: three additive gaps on the same package
+that would ship in one minor.
+
+**The work:** an icon slot on the arrow controls, so again an API
+addition and a MINOR. Worth batching with BUG 50: both are additive, both
+are on `@dashforge/tw`, and the release ceremony costs the same whether
+it carries one addition or three.
+
+#### The glyphs are hardcoded children
+
+`libs/dashforge/tw/src/components/Pagination/Pagination.tsx`, the four
+nav buttons:
+
+```
+first:  children: '«'   «
+prev:   children: '‹'   ‹
+next:   children: '›'   ›
+last:   children: '»'   »
+```
+
+Those are single and double angle quotation marks, not symbols. At the
+button's own 14px they render thinner than the page numbers beside
+them, they sit on the text baseline rather than centred in the 36px
+box, and their weight and width change with the font — which for a
+product that picks its own typeface means the arrows look different in
+every app that uses the component.
+
+#### `labels` cannot carry one, by type
+
+```ts
+export interface PaginationLabels {
+  first?: string; prev?: string; next?: string; last?: string;
+  page?: string; of?: string; showing?: string; perPage?: string;
+  goToPage?: string;
+}
+```
+
+They are `string`, and in the render they are used only as
+`aria-label`. So a consumer cannot pass `<ChevronLeft />`, and there is
+no `slots` / `icons` prop either. `slotProps.navButton` reaches the
+button's className and nothing else.
+
+#### What a consumer has to do instead
+
+Kill the text and paint over it:
+
+```css
+.pager-nav { font-size: 0 }
+.pager-nav::after {
+  content: ''; display: block; width: 16px; height: 16px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,…chevron…") center / 16px 16px no-repeat;
+}
+.pager li:last-child .pager-nav::after { transform: rotate(180deg) }
+```
+
+It works, and `currentColor` even keeps the disabled state, but it
+depends on the DOM order of the `<li>`s — so it is correct only while
+`showFirstLast` is false. Turn that on and the arrows land on the wrong
+buttons.
+
+#### Fix
+
+Either render real chevrons (the Calendar in this same library already
+has `ChevronLeftIcon` / `ChevronRightIcon` and uses them for its month
+nav, so the icons exist and the inconsistency is internal), or add:
+
+```ts
+icons?: { first?: ReactNode; prev?: ReactNode; next?: ReactNode; last?: ReactNode }
+```
+
+The first is better: a pager's arrows are not a decision each consumer
+should have to make, and the library already answers it one component
+over.
+
+## BUG 52 — `<Select>` (tw) drops `aria-label`: with the label rendered outside, the trigger has no accessible name at all
+
+**Severity:** medium. It is an accessibility defect on a form control
+in every app that lays its own labels out, and it is invisible: nothing
+warns, the control works with a mouse, and the only symptom is a screen
+reader reading "combobox, Nessuna" — the value, never the question.
+
+**Status:** OPEN, relayed and **not verified here**. This is the one
+in this batch to measure first, because if it is confirmed it is a WCAG
+4.1.2 failure on a form control: a combobox with no accessible name is
+unusable with a screen reader, not merely awkward.
+
+**Tracked as** [kensaadi/dashforge#152](https://github.com/kensaadi/dashforge/issues/152), in Project #6, on its own, because if confirmed it is a WCAG 4.1.2 failure and not a
+cosmetic gap.
+
+**The work:** a patch, not an addition. Verify in the DOM that the
+trigger exposes no `aria-label` and no `aria-labelledby` when the label
+is rendered outside, then wire the external label to the trigger. Check
+`<Autocomplete>` in the same pass: it shares the trigger shape and would
+share the defect.
+
+#### The trigger's attributes are written by hand, with no spread
+
+`libs/dashforge/tw/src/components/Select/Select.tsx`, the trigger:
+
+```tsx
+<div
+  id={controlId}
+  role="combobox"
+  tabIndex={...}
+  aria-haspopup="listbox"
+  aria-expanded={isOpen}
+  aria-controls={listboxId}
+  aria-labelledby={label != null ? labelId : undefined}
+  aria-required={...}
+  aria-invalid={...}
+  aria-describedby={...}
+  aria-disabled={...}
+  data-name={name}
+```
+
+Every attribute is explicit and there is no `{...rest}`, so anything
+the consumer passes that the component does not read by name never
+reaches the DOM. `aria-label` is one of those: TypeScript accepts it at
+the call site, and it is silently discarded.
+
+That leaves `aria-labelledby` as the only way to name the control, and
+it is set **only when the `label` prop is given**. A consumer that
+renders its own label — because the layout puts label and control in
+two grid columns, with the help text under the label — passes no
+`label`, passes `aria-label` instead, and gets a combobox with no
+accessible name.
+
+#### Measured, in the browser, on the same screen
+
+Two controls side by side in the same form, both given `aria-label`:
+
+```
+<TextField aria-label="Quanto" …/>
+  → input attributes: inputmode, aria-label=Quanto, id, type, value, name   ✅
+
+<Select aria-label="Condizione" …/>
+  → div attributes: id, role=combobox, tabindex, aria-haspopup,
+    aria-expanded, aria-controls, data-name, data-state                     ❌
+```
+
+`TextField` forwards it, `Select` does not. The inconsistency is inside
+the library, between two controls a consumer uses in the same row.
+
+It also breaks every test that looks the control up by its accessible
+name, which is the way Testing Library and Playwright are meant to find
+form controls:
+
+```ts
+page.getByRole('combobox', { name: /condizione/i })   // never matches
+page.getByRole('tabpanel').getByRole('combobox')      // what you must write instead
+```
+
+The second one is structural: it breaks as soon as a second select
+appears in that panel.
+
+#### Fix
+
+Forward the aria attributes the consumer passes, and let a given
+`aria-label` win over the internal `aria-labelledby`:
+
+```tsx
+aria-label={props['aria-label']}
+aria-labelledby={props['aria-label'] == null && label != null ? labelId : undefined}
+```
+
+A general `{...rest}` on the trigger would do it too, and would fix the
+same hole for `aria-describedby` and friends in one go, but it needs
+care: `id`, `role` and the state attributes must keep winning over
+whatever the consumer sends.
+
+## BUG 53 — `<Badge>` (tw) sizes its number with `text-2xs`, a class the theme's own preset does not define
+
+**Severity:** low on paper, visible on every badge in the product. The
+number renders at the inherited font size inside a 16px bubble, so a
+single digit fills the circle edge to edge and a two-digit count
+overflows it.
+
+**Status:** OPEN as a symptom, **CAUSE DISPROVEN here**, 2026-10-17.
+
+**Tracked as** [kensaadi/dashforge#153](https://github.com/kensaadi/dashforge/issues/153), in Project #6, opened to RE-DIAGNOSE, not to apply the fix this entry suggests. The
+cause stated below is disproven in the issue.
+
+The entry states that `text-2xs` "is not a Tailwind scale step and
+`dashforgePreset()` does not add one". The preset does add one. Executed
+against the built `@dashforge/tw-theme`:
+
+```
+preset.theme.extend.fontSize keys:
+  2xs, xs, sm, base, lg, xl, 2xl, 3xl, 4xl
+  2xs -> var(--df-tw-fontSize-2xs)
+```
+
+and the token is declared at `tw-tokens/src/theme/defaults.ts:197` as
+`'2xs': '0.625rem'`, carried into the scale by
+`dashforgePreset.ts:194`, which maps every key of `theme.fontSize`.
+`text-2xs` is a real utility class wherever the preset is applied. This
+is the third entry to reach the wrong conclusion by reading the vanilla
+Tailwind scale instead of the preset that replaces it.
+
+**The work:** re-diagnose, do not patch the stated cause. The measured
+overflow may well be real, and the likelier explanations are that the
+badge circle is `min-w-4 h-4`, sixteen pixels, which no two-digit count
+fits regardless of font size, or that the app where it was measured does
+not apply the preset or does not mount the provider that injects
+`--df-tw-fontSize-2xs`. Establish which before touching
+`badge.variants.ts`.
+
+#### The class produces no rule
+
+`libs/dashforge/tw/src/components/Badge/badge.variants.ts` styles the
+badge slot with, among others:
+
+```
+text-2xs font-medium leading-none min-w-4 h-4 px-1 ring-2
+```
+
+`text-2xs` is not a Tailwind scale step and `dashforgePreset()` does
+not add one. Measured in a running app, by appending a probe span to
+the body and reading its computed size:
+
+```
+text-2xs    → 16px   (no rule: inherits the base)
+text-xs     → 12px
+text-[10px] → 10px
+```
+
+So the badge is a 16×16 circle (`min-w-4 h-4`) containing 16px text
+with `leading-none` and a 2px ring. The digit's cap height is taller
+than the bubble has room for; it looks like a letter stamped on a dot
+rather than a count inside it.
+
+#### What a consumer has to do
+
+Pass the size back in through the slot:
+
+```tsx
+<Badge content={n} slotProps={{ badge: { className: 'text-[10px]' } }}>
+```
+
+That works — the class merges and the layout, colour and ring survive —
+but every consumer has to discover it the same way, by measuring,
+because nothing warns: an undefined utility class is silently nothing.
+
+#### The intended size exists, and nothing reads it
+
+A consuming app's token file carries `--df-text-2xs: 12px`, declared
+next to the rest of the text scale. So the size the system meant is
+12px; what is missing is the utility that would apply it. Nobody reads
+that custom property anywhere.
+
+And the same class appears in at least two more components:
+`Kbd/kbd.variants.ts` and `Stepper/stepper.variants.ts`, where it is
+equally inert.
+
+#### Fix
+
+Use a step the preset defines. `text-xs` (12px) in a 16px bubble with
+`leading-none` is the conventional pairing, matches the token's own
+12px, and needs no other change.
+If 12px is deliberately too big for the design, then the preset should
+define `text-2xs` as a real step (10px / 1) rather than the component
+referring to a class that does not exist.
+
+⚠️ Worth a grep across the library for other non-scale utilities: the
+same silence applies to any of them, and a class that does nothing is
+invisible in review.
+
+## BUG 54 — `@dashforge/tw` ships without `sideEffects`, so nothing tree-shakes: a landing page that uses ten components gets the whole library
+
+**Severity:** high on anything public. Measured on a marketing site
+that imports `Box`, `Button`, `Stack`, `Typography` and a handful more:
+the library arrives as a single **536 KB minified chunk**, out of
+~1.5 MB of JavaScript on the page. The page is prerendered, so that
+weight buys nothing but hydration.
+
+**Status:** OPEN, **verified here 2026-10-17, and wider than this
+entry states.**
+
+**Tracked as** [kensaadi/dashforge#150](https://github.com/kensaadi/dashforge/issues/150), in Project #6, grouped with the other half of the same hole: `@dashforge/tw` has no
+sanctioned way to ship a keyframe, which is why this entry and BUG 54
+share an issue.
+
+`sideEffects` is absent from `@dashforge/tw` as described, and also from
+`@dashforge/ui`, `@dashforge/tw-theme`, `@dashforge/tw-tokens`,
+`@dashforge/forms` and `@dashforge/ui-core`. Six of six. The entry
+reports it as a `tw` problem; it is a workspace-wide one, and the MUI
+side carries the same weight for the same reason.
+
+**The work, and the order it has to happen in:** adding
+`"sideEffects": false` is one line per package, but it is a claim made to
+every bundler, and if any module in the package does something at import
+time that claim silently deletes it. So: audit for import-time side
+effects first (CSS imports, global registration, polyfills, module-level
+mutation), declare the honest value, which may be an array rather than
+`false` where a stylesheet has to survive, and only then measure. The
+measurement is the acceptance test, not the field: the 536 KB chunk has
+to be shown to drop on the same page that produced it.
+
+This is the only entry in the batch that changes something for consumers
+who do not touch a line of their own code, and the cheapest of the seven
+to write. It is also the one that can break them silently if the claim is
+wrong, which is why it gets a deep check before it gets a commit.
+
+#### The package never tells the bundler it is safe to drop anything
+
+`libs/dashforge/tw/package.json` declares `type`, `main`, `module`,
+`exports` and `files`, and **no `sideEffects` field**:
+
+```
+"type": "module",
+"main": "./dist/index.esm.js",
+"module": "./dist/index.esm.js",
+"exports": { ".": { "import": "./dist/index.esm.js", … } }
+```
+
+Without that field the rule is the conservative one: Rollup and
+esbuild must assume every module in the package may do something on
+import, so an unused export cannot be removed. The build is one file,
+`dist/index.esm.js`, **936 KB unminified**, and it all comes along.
+
+#### How it was found and confirmed
+
+In a consumer's production build, the biggest chunk fingerprints as
+this library (`composeRefs`, `useComposedRefs`, `setRef`,
+`IconButton`). The consumer imports roughly ten components.
+
+```
+536K  assets/index.esm-*.js      ← this library
+184K  assets/entry.client-*.js
+132K  assets/chunk-*.js
+…
+1.5M  total JS on the landing page
+```
+
+And the published manifest, read from the consumer's `node_modules`:
+`grep -c sideEffects package.json` → `0`.
+
+⚠️ **The saving is not measured.** Reproducing it needs a build of the
+consumer with the flag patched in, which was not done: what is
+established here is the cause, not the size of the cure. The flag is
+the first thing to try, and the number comes out of that build.
+
+#### Fix
+
+One line in `libs/dashforge/tw/package.json`:
+
+```
+"sideEffects": false
+```
+
+⚠️ **Checked before proposing it:** `dist/index.esm.js` imports no CSS
+(`grep -oE "import[^;]{0,60}\.css"` returns nothing), so the usual
+reason to write `["**/*.css"]` instead does not apply here. If a CSS
+import is added to the bundle later, the value has to become that
+array on the same day, or the stylesheet silently stops being emitted.
+
+⚠️ **A single `index.esm.js` limits what the flag can do.** The flag
+lets the bundler drop unused exports from a module; it cannot split a
+module that was built as one. If after the flag the chunk is still
+most of the library, the next step is `preserveModules` in the
+library's own build, so each component is its own file and the
+consumer pays per component.
+
 ## Unconfirmed
 
 ### FIXED 26/09/2026 — `@dashforge/tw:build` raced `@dashforge/tw:typecheck` over the same `dist/`
@@ -6466,3 +7096,5 @@ parent chain reaches `[data-radix-popper-content-wrapper]` — worth
 adding before the next release so the fault-line stays closed.
 
 
+
+---
