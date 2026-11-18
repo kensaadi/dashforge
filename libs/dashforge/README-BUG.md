@@ -3447,6 +3447,120 @@ most of the library, the next step is `preserveModules` in the
 library's own build, so each component is its own file and the
 consumer pays per component.
 
+## BUG 57 — `<Table>` (tw) has no footer row, and no way to style a single row
+
+**Severity:** low-to-medium. Nothing is broken. It is a hole in what the
+component offers, and the workaround puts a fake data row into the
+dataset, which is the part that will eventually bite.
+
+**Status:** OPEN, and **this is a capability gap, not a defect**, in the
+sense BUG 24 and BUG 50 established: a footer row was never promised and
+nothing in the API ever implied one. Read straight out of the source,
+lines quoted below; the workaround is in production use in UrbanGo.
+
+⚠️⚠️ **Verify it is wanted before building it.** This entry exists
+because a consumer needed it once, not because the library was found
+wrong. The question to answer first is whether a totals row belongs in
+`Table` at all, or whether a data table should stay a data table and
+leave the summary to the page. Three things decide it, and none has been
+measured yet:
+
+1. **How often it is actually wanted.** One consumer is an anecdote. If
+   the other kits lay out their summaries under the table and are happy,
+   the right answer is to document that as the pattern and close this.
+2. **Whether a footer can stay out of the way of sort, filter, search,
+   selection and pagination.** All five are internal to `Table`. A
+   footer that participates in any of them is worse than no footer; one
+   that is excluded from all five is a second rendering path through the
+   component, which is where BUG 35 and BUG 23 came from.
+3. **Whether per-row styling alone is enough.** It is the smaller
+   change, it serves more cases than totals, and it would let a consumer
+   build its own footer honestly. See *Proposed fix*, where it is the
+   cheaper of the two.
+
+If the answer is yes, it is an API addition: a MINOR, with the release
+cost that implies across the packages in lockstep.
+
+#### What the consumer wanted
+
+A partner's account statement in UrbanGo (`ugo-web`, dispatch area): one
+row per ledger entry, a running-balance column, ten rows per page, and
+under them a row that totals the two money columns **of that page** and
+repeats the closing balance. A bank statement, in other words — the
+oldest table layout there is.
+
+#### What is there
+
+`libs/dashforge/tw/src/components/Table/table.types.ts:376`, `TableProps`
+has no footer, summary, pinned-row or aggregate prop. The two that come
+closest are neither:
+
+```
+table.types.ts:499   expandable?: TableExpandableConfig<T>;   // a panel UNDER a row
+table.types.ts:503   rowActions?: (row: T) => ReactNode;      // controls per row
+```
+
+And `TableSlotProps` (`table.types.ts:325`) has nineteen slots, of which
+exactly one concerns a body row and one a cell:
+
+```
+table.types.ts:335   row?: { className?: string };
+table.types.ts:336   cell?: { className?: string };
+```
+
+Both apply to **every** row and **every** cell. There is no
+`getRowClassName(row)`, no `rowProps(row)`, nothing keyed to a row. The
+only footer in the component is `bulkActionFooter`
+(`table.types.ts:343`), which is the selection bar and appears only when
+something is selected.
+
+#### The workaround, and what it costs
+
+In `ugo-web`, `app/routes/dispatch/partners/partner-details/components/invoices/`:
+
+```ts
+export type StatementLine = StatementRow & { isTotal?: boolean }
+export const TOTAL_ID = '__totale__'
+
+export function withTotalLine(page: StatementRow[]): StatementLine[] {
+  // …appends one synthetic row carrying the page's sums
+}
+```
+
+It works, and it costs four things:
+
+- **A fake row inside the data.** It has to satisfy the row type, so it
+  carries an `entryType` it does not have and a reserved `entryId` that
+  must not collide with a real one.
+- **Every `cellRenderer` branches** on `row.isTotal`. Six columns, six
+  branches, and a seventh column added later is a seventh place to
+  forget.
+- **The rule above it comes from a descendant selector**,
+  `slotProps={{ tbody: { className: '[&>tr:last-child]:border-t-2' } }}`,
+  which is only correct because the fake row is always last.
+- **It would be caught by anything the table does to rows.** This
+  consumer sorts and filters outside the component, so nothing bites
+  today. Turn on the built-in sort and the totals row sorts into the
+  middle of the page, as data.
+
+#### Proposed fix
+
+Two sizes, and the smaller one is probably the right first move.
+
+**The smaller: per-row styling.** `getRowClassName?: (row: T, index: number) => string`,
+or widen `slotProps.row` to a function of the row. Additive, no new
+rendering path, no interaction with sort or selection, and it serves
+every "mark this one row" case, not just totals. A consumer can then
+render its own summary under the table and make it line up.
+
+**The larger: a real footer.** `footer?: (rows: T[]) => ReactNode` or a
+declarative `summary` per column (`sum`, `avg`, custom). It has to state
+plainly, in the types, whether it sees the page or the whole dataset —
+the UrbanGo case wants the page, a totals-of-everything case wants the
+dataset, and a footer that does not say which is a number nobody can
+trust. It must be excluded from sort, filter, search, selection and the
+row count, and that exclusion is the whole cost of the feature.
+
 ## Unconfirmed
 
 ### FIXED 26/09/2026 — `@dashforge/tw:build` raced `@dashforge/tw:typecheck` over the same `dist/`
@@ -3907,9 +4021,366 @@ Whatever is wrong is one thing, not two.
 side, which is further evidence that the notification, and not the
 state, is what goes missing.
 
+## BUG 55 — `<Tabs>` (tw): `TabItem` has no `access`, so a tab is the one thing in the library that cannot be gated declaratively
+
+**Severity:** medium. Nothing breaks; the declarative access model
+simply stops at the tab strip, and every consumer that needs a
+permission-gated tab hand-rolls the same filter.
+
+**Status:** OPEN, read straight out of `@dashforge/tw@2.0.0` as
+installed in `ugo-web`, declarations and runtime both.
+
+### Symptom
+
+A settings page has two tabs, one of which must only appear for a
+subject holding `settings.tariff.edit`. Every other control on the page
+takes the requirement as a prop:
+
+```tsx
+<Button access={{ action: 'edit', resource: 'settings.tariff', onUnauthorized: 'hide' }} />
+```
+
+A tab cannot. `TabItem` accepts `value`, `label`, `content` and
+`disabled`, and `TabsProps` adds nothing: the only tool the component
+offers is `disabled`, which is the wrong answer anyway — a disabled tab
+advertises to the user exactly what they are not allowed to have.
+
+### Cause
+
+`libs/dashforge/tw/src/components/Tabs/tabs.types.ts` (shipped as
+`dist/components/Tabs/tabs.types.d.ts`) declares:
+
+```ts
+export interface TabItem {
+    value: string;
+    label: ReactNode;
+    content: ReactNode;
+    disabled?: boolean;
+}
+```
+
+and `TabsProps` carries `variant`, `orientation`, `items`, `value`,
+`defaultValue`, `onValueChange`, `keepMounted`, `sx`, `slotProps`.
+Neither mentions access.
+
+This is an omission rather than a decision, because the rest of the
+library went the other way. Thirty-three components under
+`dist/components/*/*.types.d.ts` declare `access?`:
+
+```
+Alert Autocomplete Badge Box Button Card Checkbox Chip DataGrid
+DatePicker DateRangePicker DateTimePicker Drawer Grid IconButton Image
+LeftNav Menu NumberField OTPField Progress RadioGroup Select Slider
+Stack Stepper Switch Table TextField Textarea TimePicker Video
+```
+
+`LeftNav` is in that list, and it is the closest relative: a strip of
+items, each one gated by its own requirement. A tab strip is the same
+shape and is the only one of the two that cannot express it.
+
+`@dashforge/rbac` agrees: it exports `filterNavigationItems` and
+`filterActions`, both of which take an array of items carrying `access`
+and drop the ones whose state is not visible. The item-level model is
+the intended one; `TabItem` is simply not part of it.
+
+### Reproduction (verified)
+
+Against `@dashforge/tw@2.0.0` in `ugo-web`, 2026-10-26:
+
+```
+grep -rn 'access' node_modules/@dashforge/tw/dist/components/Tabs/
+→ no matches, declarations and runtime alike
+```
+
+No other `TabItem` exists in the package, so there is no second,
+richer definition a consumer could be reaching for.
+
+### Proposed fix
+
+Add `access?: AccessRequirement` to `TabItem`, and have `<Tabs>`
+resolve it the way the other thirty-three do:
+
+- `hide` removes the trigger **and** the panel. Removing only the
+  trigger would leave the panel reachable through `value` /
+  `defaultValue`, and a hidden tab that is still the default would
+  render a blank strip.
+- `disable` keeps the trigger and sets the existing `disabled` flag,
+  so the behaviour already in the component is reused rather than
+  duplicated.
+- The default active tab has to be resolved **after** filtering: with
+  `defaultValue` pointing at a tab the subject cannot see, the current
+  code would select nothing.
+
+That last point is the whole reason this is worth doing in the library
+instead of leaving it to consumers: it is the part everyone gets
+wrong on their own.
+
+### Current workaround downstream — remove when this is fixed
+
+`filterActions` from `@dashforge/rbac`, which does item-level filtering
+on anything carrying `access`, not only on navigation:
+
+```tsx
+<Tabs
+  items={filterActions(
+    [
+      { value: 'centre', label: '…', content: <CentreForm /> },
+      { value: 'fares',  label: '…', content: <TariffForm />,
+        access: { action: 'edit', resource: 'settings.tariff', onUnauthorized: 'hide' } },
+    ],
+    can,
+  )}
+/>
+```
+
+Verified against the shipped bundle with a subject holding only
+`settings.view`: `['centre']`; adding `settings.tariff.edit`:
+`['centre', 'fares']`. Note that `filterActions` honours visibility
+only — its own comment says `disabled` and `readonly` states are
+ignored in V1 — which is enough for `hide` and nothing else.
+
+The declaration is written in the shape a fixed `TabItem` would take,
+so the fix downstream is deleting the `filterActions` call.
+
+### The same hole, one component further
+
+The library has no segmented control: a single row of pills where one
+is chosen, which is not `<Tabs variant="pill">` because there are no
+panels, and not `<RadioGroup>` because those render as radios. A
+consumer that needs one writes it by hand, and a hand-written control
+cannot take `access` at all — so the permission ends up read through
+`useRbac().can()` in the middle of the component, which is the thing
+the declarative model exists to avoid. Worth considering together with
+this entry, since both come out of the same question: which controls
+can state their own requirement.
+
+## BUG 56 — `<Snackbar>` (tw): the item carries no trace of its severity, so a theme that restyles it can never put the colour back for one severity only
+
+**Severity:** medium. Nothing breaks; a product that themes its snackbars
+loses the ability to colour an error differently from a confirmation,
+and there is no way back short of undoing the theme.
+
+**Status:** OPEN, read off the rendered DOM in `ugo-web` against
+`@dashforge/tw@2.0.0`, 2026-10-26, not inferred from the source.
+
+### Symptom
+
+A product decided its snackbars are black for every severity: a message
+that disappears after four seconds is not where a semantic colour
+belongs. In `theme.components.Snackbar.slotProps`:
+
+```ts
+item: { className: 'border-neutral-900 bg-neutral-900 text-neutral-0' },
+icon: { className: 'text-neutral-0' },
+```
+
+That works, and it works for the stated reason: the component applies
+the theme's slot classes **after** the severity classes, and
+`tailwind-merge` keeps the last one.
+
+Then the same product wanted one exception — a dark red surface for
+`danger` — and there is no way to express it. Not from the theme,
+because the item says nothing about which severity it is. Not from the
+call site, because `enqueue()` cannot override the theme.
+
+### Cause, measured
+
+The rendered item, with `severity: 'danger'`:
+
+```
+attributes   data-state="entered"   data-tick="2"
+             — no role, no data-severity, nothing else
+
+class        pointer-events-auto flex items-start gap-3 px-4 py-3 w-full
+             rounded-lg border shadow-lg text-sm transition-opacity
+             duration-200 motion-reduce:transition-none
+             motion-reduce:duration-0 data-[state=entered]:opacity-100
+             data-[state=exited]:opacity-0
+             border-neutral-900 bg-neutral-900 text-neutral-0
+```
+
+Two things follow, and together they close every door:
+
+1. **The severity classes are gone from the final class list.**
+   `bg-danger-50 text-danger-900` and `border-danger-100` were applied
+   first and merged away. So there is not even a leftover class to hang
+   an arbitrary variant on: `[&.bg-danger-50]:…` matches nothing.
+2. **`SnackbarOptions` has no `slotProps`.** It takes `message`,
+   `severity`, `variant`, `icon`, `autoHideMs`, `action` and
+   `showClose`. `slotProps` exists on the *provider*, which is exactly
+   the level that is already taken by the theme.
+
+### The sibling component does it right, which is what makes this an omission
+
+`<Alert>` computes `role` from severity through `getSeverityRole` and
+puts it on the root: `alert` for `warning` and `danger`, `status`
+otherwise. So an Alert can at least be selected on by assertiveness.
+The Snackbar item sets no role at all.
+
+### Proposed fix
+
+`data-severity={severity}` on the item, and `data-variant={variant}`
+beside it for the same reason. Then a theme writes what it means:
+
+```ts
+item: {
+  className:
+    'border-neutral-900 bg-neutral-900 text-neutral-0 ' +
+    'data-[severity=danger]:border-danger-700 data-[severity=danger]:bg-danger-700',
+},
+```
+
+One attribute, no API surface, and it survives `tailwind-merge` because
+a variant and a bare utility do not collide.
+
+⚠️ It should go on the **item**, not only on the container: the stack
+holds several snackbars of different severities at once, so a marker on
+the region answers the wrong question.
+
+A second, larger option is `slotProps` on `SnackbarOptions`, which would
+also let one call opt out of a themed surface. Useful, but it is a new
+API surface for a case the attribute already covers.
+
+### Current workaround downstream — remove when this is fixed
+
+None that keeps the theme. The closest is the `icon` prop, which does
+accept a node, so an error can carry a red glyph on the black surface
+while the surface itself stays black. The product in question chose to
+leave it black for now rather than undo the theme-wide decision.
+
 ---
 
 ## Fixed
+
+### BUG 58 — `forms`, `ui` and `theme-mui` shipped core-js, which under Hermes replaces the global `Promise` with one that has no `finally`
+
+**Fixed**, closed by `edcac3c`.
+
+⚠⚠ **It reaches consumers only with the next publish.**
+`@dashforge/forms@2.0.1` on npm still carries it, so any React Native app
+on 2.0.1 has the defect until a new version ships.
+
+**Severity:** high for a React Native consumer, none on the web. The
+library replaces a global the application did not ask it to touch, and
+the replacement is missing methods the original had.
+
+**How it was established:** reported from a consumer app (UrbanGo's
+driver app, a sign-out that worked once per app launch), then read out of
+the published bundle with the lines quoted below, and then **measured on
+a real Hermes engine**: core-js's own detection function executed inside
+a running app through Metro's inspector, 2026-11-18. Not inferred from
+documentation.
+
+#### What was in the bundle
+
+`dist/index.esm.js` of 2.0.1, 205 KB, carried core-js 3.48.0. The shared
+store is registered at module scope, so it runs the moment the module is
+first evaluated (lines 126-127):
+
+```js
+var SHARED = '__core-js_shared__';
+var store$3 = sharedStore.exports = globalThis$m[SHARED] || defineGlobalProperty$2(SHARED, {});
+```
+
+and the constructor is exported onto the global object (line 2725):
+
+```js
+$$g({ global: true, constructor: true, wrap: true, forced: FORCED_PROMISE_CONSTRUCTOR$4 }, {
+  Promise: PromiseConstructor
+});
+```
+
+`es.promise.finally` was **not** in it. `grep -c finally` on that file
+returns 0, and that zero is the whole defect.
+
+#### Why the web never noticed and Hermes did
+
+Whether the replacement happens is decided by `FORCED_PROMISE_CONSTRUCTOR`,
+lines 2389-2410. In a browser `V8_VERSION` is 51 or above and the
+constructor's source contains `native code`, so the detection skips the
+subclassing probe and returns false: nothing is replaced, which is why
+every MUI consumer has been fine. Under Hermes
+`Function.prototype.toString.call(Promise)` is
+`function Promise(a0) { [bytecode] }`, so the branch is entered and the
+probe runs:
+
+```js
+var constructor = promise.constructor = {};
+constructor[SPECIES] = FakePromise;
+SUBCLASSING = promise.then(function () { /* empty */ }) instanceof FakePromise;
+```
+
+Measured in the consumer app's own engine: that `then` throws
+`TypeError: Object cannot be used as a constructor`, because React
+Native's promise implementation reaches for `new this.constructor(...)`
+as soon as the constructor is not its own. `isForced` wraps the detection
+in `fails()`, which returns true when it throws. So the replacement is
+forced, and the new `Promise.prototype` carries `constructor`, `then` and
+`catch` and nothing else.
+
+The statics go the same way. `all`, `race`, `reject` and `resolve` are in
+the bundle; `finally`, `allSettled`, `any` and `withResolvers` are not.
+
+#### It fires at first render, not at import, and that is what hid it
+
+React Native's Metro configuration uses inline requires, so a module is
+initialized at first use rather than at import. Measured on the running
+app: 1360 modules registered, 866 initialized, with
+`node_modules/@dashforge/forms/dist/index.esm.js` still
+`isInitialized: false` and no `__core-js_shared__` on the global. That app
+had restored its session from disk, so no screen carrying a form had been
+drawn yet.
+
+So the global `Promise` is intact until the first component from this
+package renders, and broken from then on. A consumer who tests the
+affected code path on a restored session sees nothing wrong.
+
+#### What it cost downstream
+
+UrbanGo's driver app released a re-entrancy guard in `.finally`:
+
+```ts
+void farewell(mine).finally(() => {
+  leaving = false;
+});
+```
+
+The line died with "undefined is not a function" after the guard had
+already been closed, so the guard never reopened and nobody could sign
+out again for the rest of that app launch. That guard exists because a
+dead token once turned three farewell calls into 730.000 requests in four
+minutes. Closed on that side with `.then(release, release)`.
+
+#### Fix
+
+`useBuiltIns: false` in the three `.babelrc` files.
+
+⛔ **Dropping the option is not the same thing**, and would have looked
+like a fix. `@nx/js/babel` does:
+
+```js
+presetOptions.useBuiltIns = useBuiltIns ?? 'entry';
+presetOptions.corejs = useBuiltIns !== false ? coreJsVersion : null;
+```
+
+Only the literal `false` turns core-js off; an absent option means
+`entry` with corejs still configured.
+
+`ui-core`, `rbac`, `tw` and `rn` never had this: they carry no `.babelrc`,
+and their bundles contain no core-js.
+
+After the change none of the three bundles contains `__core-js_shared__`
+or a global `Promise` export, and `@dashforge/forms` goes from 205 KB to
+72 KB. All 12 projects green on lint, typecheck, test and build.
+
+#### What to watch
+
+The shape of the defect is a published library replacing a consumer's
+global, not `finally` in particular. If `useBuiltIns` is ever wanted
+again it should be `entry` at most, and never in a package that ships
+into a React Native app.
+
+---
 
 ### BUG 42 — `<TopBar>`'s `start` slot said `min-w-0` and `shrink-0` in the same breath
 
