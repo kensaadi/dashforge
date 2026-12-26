@@ -9,6 +9,23 @@ with `-alpha` / `-beta` / `-rc` pre-release tags.
 > For the cross-package release context, see the
 > [top-level CHANGELOG](https://github.com/kensaadi/dashforge/blob/main/CHANGELOG.md).
 
+## [2.0.2] — 2026-12-26
+
+The published bundle no longer carries core-js. No API change.
+
+### Fixed
+
+- **core-js no longer ships in the bundle.** `.babelrc` asked for
+  `useBuiltIns: "usage"`, so Babel compiled polyfills into the published
+  file, and a library was patching its consumer's globals.
+
+  This bundle did not contain the promise polyfill that broke React Native
+  apps through
+  [`@dashforge/forms`](https://github.com/kensaadi/dashforge/blob/main/libs/dashforge/forms/CHANGELOG.md),
+  but it came from the same setting.
+
+  `dist/index.esm.js` goes from 90 KB to 31 KB.
+
 ## [2.0.1] — 2026-09-29
 
 Lockstep release. This package is unchanged; it moves because internal

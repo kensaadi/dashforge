@@ -10,6 +10,32 @@ with `-alpha` / `-beta` / `-rc` pre-release tags.
 
 ---
 
+## [2.0.2] — 2026-12-26
+
+Lockstep patch across all eleven packages.
+
+`@dashforge/forms`, `@dashforge/ui` and `@dashforge/theme-mui` shipped
+core-js inside their bundles. In a browser its promise polyfill stands
+aside. Under Hermes it does not: the first time a React Native app drew a
+form, `@dashforge/forms` replaced the global `Promise`. A `.finally` could
+fail with "undefined is not a function", and awaiting a promise created
+before the swap recursed until the stack overflowed.
+
+The other eight packages change nothing but their version. Internal
+dependencies are declared with `workspace:*`, which pnpm rewrites at pack
+time to the exact sibling version, so leaving any of them on `2.0.1`
+would pin its siblings to the release being fixed. **Upgrade every
+`@dashforge/*` package in the same step.**
+
+| Package | Change |
+| --- | --- |
+| `@dashforge/forms` | no core-js, global `Promise` left alone; bundle 205 KB to 72 KB |
+| `@dashforge/ui` | no core-js; bundle 513 KB to 327 KB |
+| `@dashforge/theme-mui` | no core-js; bundle 90 KB to 31 KB |
+| `@dashforge/tw` · `@dashforge/tw-theme` · `@dashforge/tw-tokens` · `@dashforge/ui-core` · `@dashforge/rbac` · `@dashforge/calendar-core` · `@dashforge/theme-core` · `@dashforge/tokens` | lockstep only |
+
+Detailed per-package entries: see each `libs/dashforge/*/CHANGELOG.md`.
+
 ## [2.0.1] — 2026-09-29
 
 Lockstep patch across all eleven packages.

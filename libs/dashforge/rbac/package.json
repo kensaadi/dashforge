@@ -1,6 +1,6 @@
 {
   "name": "@dashforge/rbac",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Role-based access control utilities for React applications",
   "license": "MIT",
   "keywords": [

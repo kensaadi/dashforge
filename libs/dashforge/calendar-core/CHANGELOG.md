@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 with `-alpha` / `-beta` / `-rc` pre-release tags.
 
+## [2.0.2] — 2026-12-26
+
+Lockstep release. This package is unchanged; it moves because internal
+dependencies are declared with `workspace:*`, which pnpm rewrites at pack time
+to the EXACT sibling version. Leaving it on 2.0.1 would pin its siblings to a
+version carrying the `@dashforge/forms` defect this release fixes.
+
+See [`@dashforge/forms` 2.0.2](https://github.com/kensaadi/dashforge/blob/main/libs/dashforge/forms/CHANGELOG.md)
+for what was actually wrong.
+
 ## [2.0.1] — 2026-09-29
 
 Lockstep release. This package is unchanged; it moves because internal

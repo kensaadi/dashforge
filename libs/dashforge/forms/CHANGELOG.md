@@ -5,6 +5,32 @@ All notable changes to @dashforge/forms will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] — 2026-12-26
+
+The published bundle no longer replaces the global `Promise` of a React
+Native app. No API change.
+
+### Fixed
+
+- **core-js no longer ships in the bundle.** `.babelrc` asked for
+  `useBuiltIns: "usage"`, so Babel compiled polyfills into the published
+  file, and a library was patching its consumer's globals.
+
+  In a browser the promise polyfill detects a working `Promise` and stands
+  aside. Under Hermes the same detection throws, core-js reads that as "not
+  usable", and it swaps `globalThis.Promise` for its own. It happened when
+  this module was first evaluated, which with Metro's inline requires is the
+  first screen that draws a form, not app start.
+
+  Two symptoms were confirmed in consumer apps:
+
+  - `.finally` failing with "undefined is not a function";
+  - `RangeError: Maximum call stack size exceeded` when awaiting a promise
+    created before the swap. On Android, leaving with Back and returning
+    keeps the process alive and is enough to hit it.
+
+  `dist/index.esm.js` goes from 205 KB to 72 KB.
+
 ## [2.0.1] — 2026-09-29
 
 Lockstep release. This package is unchanged; it moves because internal

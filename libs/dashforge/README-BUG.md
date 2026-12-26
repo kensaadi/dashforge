@@ -4256,9 +4256,8 @@ leave it black for now rather than undo the theme-wide decision.
 
 **Fixed**, closed by `edcac3c`.
 
-⚠⚠ **It reaches consumers only with the next publish.**
-`@dashforge/forms@2.0.1` on npm still carries it, so any React Native app
-on 2.0.1 has the defect until a new version ships.
+⚠⚠ **It reaches consumers with `2.0.2`.** `@dashforge/forms@2.0.1` carries
+it, so any React Native app still on 2.0.1 has the defect.
 
 **Severity:** high for a React Native consumer, none on the web. The
 library replaces a global the application did not ask it to touch, and
@@ -4350,6 +4349,16 @@ already been closed, so the guard never reopened and nobody could sign
 out again for the rest of that app launch. That guard exists because a
 dead token once turned three farewell calls into 730.000 requests in four
 minutes. Closed on that side with `.then(release, release)`.
+
+A second symptom was measured on 2026-12-26, on a Galaxy running both
+UrbanGo apps: awaiting a promise created BEFORE the swap recurses forever,
+`RangeError: Maximum call stack size exceeded`. The patched native `then`
+builds a core-js promise, whose executor calls the original `then`, which
+sees a foreign constructor and calls `then` again. Both apps kept a promise
+from startup in `sessionStore`, and on Android leaving with Back and
+returning awaits it again in the same process. Same app code, only the
+bundle swapped, four returns each: 2.0.1 logged the error six times, the
+build with this fix none.
 
 #### Fix
 
