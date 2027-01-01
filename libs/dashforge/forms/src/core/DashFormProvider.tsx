@@ -160,12 +160,8 @@ export function DashFormProvider<
   const dirtyFields = rhf.formState.dirtyFields;
   const submitCount = rhf.formState.submitCount;
 
-  // Watch all form values to keep this component subscribed to RHF state.
-  // Even though we no longer expose a valuesVersion string on the bridge
-  // (removed in 0.2.0-beta), we still need rhf.watch() here so the provider
-  // re-renders when values change, which in turn drives the per-field
-  // notification effects below.
-  rhf.watch();
+  // A direct rhf.setValue can change a value without changing any flags.
+  const values = rhf.watch();
 
   // Create adapter instance
   // Memoized to maintain stable reference across renders
@@ -183,38 +179,49 @@ export function DashFormProvider<
   }, [engine, rhf, debug]);
 
   // === Per-field subscription system =========================================
-  // Map<fieldName, Set<listener>>. Listeners are notified ONLY when their
-  // specific field's state changes (value/error/touched/dirty), enabling
-  // isolated re-renders in UI components that pair this with
-  // useSyncExternalStore. Replaces the legacy "void bridge?.errorVersion"
-  // global subscribe trick that re-rendered every consumer on every keystroke.
-  // ==========================================================================
-  const fieldListenersRef = useRef<Map<string, Set<() => void>>>(new Map());
+  // Keep the last observed field state for the lifetime of its listeners.
+  const readField = useCallback(
+    (name: string, formValues = rhf.getValues()) => {
+      const state = rhf.getFieldState(name as FieldPath<TFieldValues>);
+      return {
+        value: getByPath(formValues, name),
+        error: state.error?.message,
+        touched: state.isTouched,
+        dirty: state.isDirty,
+        submitCount: rhf.formState.submitCount,
+      };
+    },
+    [rhf]
+  );
+
+  type FieldSubscription = {
+    listeners: Set<() => void>;
+    snapshot: ReturnType<typeof readField>;
+  };
+  const fields = useRef(new Map<string, FieldSubscription>());
 
   const notifyField = useCallback((name: string) => {
-    const listeners = fieldListenersRef.current.get(name);
-    if (!listeners) return;
-    listeners.forEach((listener) => listener());
+    fields.current.get(name)?.listeners.forEach((listener) => listener());
   }, []);
 
   const subscribeField = useCallback(
     (name: string, listener: () => void): (() => void) => {
-      let listeners = fieldListenersRef.current.get(name);
-      if (!listeners) {
-        listeners = new Set();
-        fieldListenersRef.current.set(name, listeners);
+      let field = fields.current.get(name);
+      if (!field) {
+        field = { listeners: new Set(), snapshot: readField(name) };
+        fields.current.set(name, field);
       }
-      listeners.add(listener);
+      field.listeners.add(listener);
       return () => {
-        const current = fieldListenersRef.current.get(name);
+        const current = fields.current.get(name);
         if (!current) return;
-        current.delete(listener);
-        if (current.size === 0) {
-          fieldListenersRef.current.delete(name);
+        current.listeners.delete(listener);
+        if (current.listeners.size === 0) {
+          fields.current.delete(name);
         }
       };
     },
-    []
+    [readField]
   );
 
   // Wire adapter value-sync to per-field notifier: when RHF→Engine sync
@@ -224,32 +231,6 @@ export function DashFormProvider<
       notifyField(fieldName);
     });
   }, [adapter, notifyField]);
-
-  // Diff RHF formState changes (errors/touched/dirty) to identify which
-  // fields actually changed and notify only those listeners. This avoids
-  // a global broadcast on every keystroke.
-  const prevErrorsRef = useRef<Record<string, unknown>>({});
-  const prevTouchedRef = useRef<Record<string, unknown>>({});
-  const prevDirtyRef = useRef<Record<string, unknown>>({});
-
-  const diffAndNotify = useCallback(
-    (
-      ref: React.MutableRefObject<Record<string, unknown>>,
-      current: Record<string, unknown> | undefined
-    ) => {
-      const prev = ref.current ?? {};
-      const next = current ?? {};
-      const allKeys = new Set([...Object.keys(prev), ...Object.keys(next)]);
-      for (const key of allKeys) {
-        // Cheap shallow compare (object identity changes when RHF mutates)
-        if (prev[key] !== next[key]) {
-          notifyField(key);
-        }
-      }
-      ref.current = next;
-    },
-    [notifyField]
-  );
 
   // NEW: Create runtime store (PROVIDER OWNS IT)
   // Memoized to maintain stable reference across renders
@@ -309,32 +290,26 @@ export function DashFormProvider<
     return registry;
   }, [reactions, debug, engine, rhf, runtimeStore]);
 
-  // Run diff-and-notify after every render (when RHF formState changes).
-  // RHF re-creates the errors/touchedFields/dirtyFields object references on
-  // every relevant state change, so depending directly on those objects is
-  // sufficient (pre-0.2.0-beta we depended on stringified version snapshots
-  // for the same effect — the version strings were removed when the
-  // deprecated `*Version` bridge properties were dropped).
+  // RHF mutates errors, touchedFields and dirtyFields in place. Neither effect
+  // dependencies on those maps nor a saved reference can detect those writes.
+  // Compare the same per-path state that useDashFieldMeta exposes, after each
+  // provider render. This also covers nested paths and value-only writes.
   useEffect(() => {
-    diffAndNotify(
-      prevErrorsRef,
-      errors as Record<string, unknown> | undefined
-    );
-  }, [errors, diffAndNotify]);
-
-  useEffect(() => {
-    diffAndNotify(
-      prevTouchedRef,
-      touchedFields as Record<string, unknown> | undefined
-    );
-  }, [touchedFields, diffAndNotify]);
-
-  useEffect(() => {
-    diffAndNotify(
-      prevDirtyRef,
-      dirtyFields as Record<string, unknown> | undefined
-    );
-  }, [dirtyFields, diffAndNotify]);
+    for (const [name, field] of fields.current) {
+      const prev = field.snapshot;
+      const next = readField(name, values);
+      if (
+        !Object.is(prev.value, next.value) ||
+        prev.error !== next.error ||
+        prev.touched !== next.touched ||
+        prev.dirty !== next.dirty ||
+        prev.submitCount !== next.submitCount
+      ) {
+        field.snapshot = next;
+        notifyField(name);
+      }
+    }
+  });
 
   // Stable refs that always point at the latest formState values. The bridge
   // closures read from these refs so they can return current data even though
